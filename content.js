@@ -8,11 +8,16 @@
   'use strict';
 
   // Fragmenty SVG cest ikon v nabídkách YouTube — nezávislé na jazyku rozhraní
-  const TRASH_ICON = 'M11 17H9V8h2v9z';                       // koš (odstranit z playlistu)
+  // (staré i nové ikony; YouTube v 2025/26 postupně mění ikonovou sadu)
+  const TRASH_ICONS = [
+    'M11 17H9V8h2v9z',                                        // koš (staré UI)
+    'M19 3h-4V2a1 1 0 00-1-1',                                // koš (nové UI)
+  ];
   const SAVE_ICONS = [
-    'M22 13h-4v4h-2v-4h-4v-2h4V7h2v4h4v2z',                   // playlist-add
-    'M18 4v15.06l-5.42-3.87',                                 // záložka (bookmark)
+    'M22 13h-4v4h-2v-4h-4v-2h4V7h2v4h4v2z',                   // playlist-add (staré UI)
+    'M18 4v15.06l-5.42-3.87',                                 // záložka (staré UI)
     'M5 3v18l7-5 7 5V3',                                      // záložka (varianta)
+    'M19 2H5a2 2 0 00-2 2v16.8',                              // záložka (nové UI)
   ];
   const REMOVE_TEXT_RE = /(remove from|odstranit z|odebrat z)/i;
   const SAVE_TEXT_RE = /^(uložit do playlistu|save to playlist|uložit|save)$/i;
@@ -63,7 +68,7 @@
     try {
       flash(row);
       await openItemMenu(row);
-      const item = await waitFor(() => findMenuItem([TRASH_ICON], REMOVE_TEXT_RE), 2000);
+      const item = await waitFor(() => findMenuItem(TRASH_ICONS, REMOVE_TEXT_RE), 5000);
       if (!item) {
         closeMenu();
         throw new Error('V nabídce jsem nenašel položku pro odstranění z playlistu.');
@@ -104,7 +109,7 @@
     busy = true;
     try {
       await openItemMenu(renderer);
-      const item = await waitFor(() => findMenuItem(SAVE_ICONS, SAVE_TEXT_RE), 2000);
+      const item = await waitFor(() => findMenuItem(SAVE_ICONS, SAVE_TEXT_RE), 5000);
       if (!item) {
         closeMenu();
         throw new Error('V nabídce jsem nenašel položku „Uložit do playlistu".');
@@ -133,7 +138,7 @@
       );
       if (!more) throw new Error('Nenašel jsem tlačítko akcí u přehrávaného videa.');
       more.click();
-      const item = await waitFor(() => findMenuItem(SAVE_ICONS, SAVE_TEXT_RE), 2000);
+      const item = await waitFor(() => findMenuItem(SAVE_ICONS, SAVE_TEXT_RE), 5000);
       if (!item) {
         closeMenu();
         throw new Error('V nabídce jsem nenašel položku „Uložit do playlistu".');
@@ -217,7 +222,7 @@
         .find((r) => r.querySelector('a[href*="v="]')?.href.includes(`v=${videoId}`));
       if (!row) throw new Error('Video jsem v panelu playlistu nenašel.');
       await openItemMenu(row);
-      const item = await waitFor(() => findMenuItem([TRASH_ICON], REMOVE_TEXT_RE), 2000);
+      const item = await waitFor(() => findMenuItem(TRASH_ICONS, REMOVE_TEXT_RE), 5000);
       if (!item) {
         closeMenu();
         throw new Error('V nabídce jsem nenašel položku pro odstranění z playlistu.');
@@ -254,11 +259,14 @@
       'tp-yt-iron-dropdown yt-list-item-view-model',
     ].join(', '));
     for (const item of items) {
-      if (item.offsetParent === null) continue; // skryté položky ze starších popupů
+      // skryté položky ze starších popupů — offsetParent nefunguje (dropdown má position:fixed)
+      const rect = item.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) continue;
       const path = item.querySelector('yt-icon path, svg path')?.getAttribute('d') ?? '';
       const text = normalize(item.textContent);
       if (iconFragments.some((f) => path.includes(f)) || textRe.test(text)) {
-        return item.querySelector('tp-yt-paper-item') ?? item;
+        // klikat se musí na vnitřní klikatelný element (nové UI má <button>, staré tp-yt-paper-item)
+        return item.querySelector('tp-yt-paper-item, button') ?? item;
       }
     }
     return null;
@@ -276,20 +284,27 @@
   }
 
   function closeMenu() {
+    // tp-yt-iron-dropdown má imperativní API; syntetický Escape nové UI ignoruje
+    document.querySelectorAll('ytd-popup-container tp-yt-iron-dropdown').forEach((d) => d.close?.());
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    document.body.click();
   }
 
+  // Čeká na výsledek přes MutationObserver — reaguje hned a funguje i v tabu na pozadí,
+  // kde prohlížeč škrtí setTimeout/requestAnimationFrame
   function waitFor(fn, timeoutMs) {
     return new Promise((resolve) => {
-      const start = performance.now();
-      const tick = () => {
+      const existing = fn();
+      if (existing) return resolve(existing);
+      const obs = new MutationObserver(() => {
         const result = fn();
-        if (result) return resolve(result);
-        if (performance.now() - start > timeoutMs) return resolve(null);
-        requestAnimationFrame(tick);
-      };
-      tick();
+        if (result) {
+          obs.disconnect();
+          clearTimeout(timer);
+          resolve(result);
+        }
+      });
+      obs.observe(document.documentElement, { childList: true, subtree: true, attributes: true });
+      const timer = setTimeout(() => { obs.disconnect(); resolve(null); }, timeoutMs);
     });
   }
 
