@@ -6,7 +6,9 @@ Chrome/Arc rozšíření pro rychlou správu YouTube playlistů klávesovými zk
 
 | Akce | Kde | Co udělá |
 |---|---|---|
+| `W` | kdekoli (dlaždice videa pod kurzorem, nebo přehrávané video na `/watch`) | přidá video do Watch Later |
 | `R` | stránka playlistu (`youtube.com/playlist?list=…`) | odebere video pod kurzorem myši z playlistu |
+| `R` | kdekoli jinde (dlaždice pod kurzorem, nebo přehrávané video na `/watch`) | odebere video z Watch Later |
 | pravý klik na video | homepage, výsledky hledání, sidebar, playlisty | otevře dialog „Uložit video do…" se všemi tvými playlisty — vidíš, kde video je (zaškrtnuto), a zaškrtnutím ho přidáš/odebereš do jednoho i více listů |
 | pravý klik na přehrávané video | stránka `/watch` (přehrávač nebo oblast pod ním) | otevře stejný dialog pro právě přehrávané video |
 | `Shift` + pravý klik | kdekoli | normální kontextové menu prohlížeče (rozšíření se nezapojí) |
@@ -14,7 +16,8 @@ Chrome/Arc rozšíření pro rychlou správu YouTube playlistů klávesovými zk
 
 Zkratka `R` se ignoruje, když píšeš do vyhledávání nebo jiného textového pole.
 
-Plánováno: `W` na homepage = přidat video pod kurzorem rovnou do Watch Later.
+V levém panelu YouTube je nad tlačítkem Domů mini přehled zkratek
+a tlačítko **Celý návod** s podrobnostmi.
 
 ## Instalace
 

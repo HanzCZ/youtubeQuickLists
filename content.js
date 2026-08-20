@@ -1,4 +1,5 @@
 // YouTube Quick Lists
+// W           = přidat video pod kurzorem myši do Watch Later (kdekoli na YouTube)
 // R           = odebrat video z playlistu (na stránce /playlist, video pod kurzorem myši)
 // pravý klik  = otevřít dialog „Uložit video do…" se všemi playlisty (stav + přidat/odebrat)
 //               Shift + pravý klik = normální kontextové menu prohlížeče
@@ -22,6 +23,10 @@
   ];
   const REMOVE_TEXT_RE = /(remove from|odstranit z|odebrat z)/i;
   const SAVE_TEXT_RE = /^(uložit do playlistu|save to playlist|uložit|save)$/i;
+  const WL_ICONS = [
+    'M14.97,16.95L10,13.87V7h2v5.76',                         // hodiny Watch Later (staré UI)
+  ];
+  const WL_TEXT_RE = /^(save to watch later|add to watch later|uložit do (playlistu )?zhlédnout později|přidat do (playlistu )?zhlédnout později)$/i;
 
   // Všechny druhy "dlaždic" s videem (homepage, výsledky hledání, sidebar, playlist…)
   const VIDEO_RENDERERS = [
@@ -34,14 +39,17 @@
     'yt-lockup-view-model',
   ].join(', ');
 
-  let hoveredVideo = null;
+  let hoveredVideo = null;    // řádek playlistu (pro R)
+  let hoveredAnyVideo = null; // jakákoli dlaždice videa (pro W)
   let busy = false;
 
-  // ---------- R: odebrat z playlistu ----------
+  // ---------- R: odebrat z playlistu / W: přidat do Watch Later ----------
 
   document.addEventListener('mouseover', (e) => {
     const row = e.target.closest?.('ytd-playlist-video-renderer');
     if (row) hoveredVideo = row;
+    const any = e.target.closest?.(VIDEO_RENDERERS);
+    if (any) hoveredAnyVideo = any;
   }, true);
 
   document.addEventListener('mouseout', (e) => {
@@ -49,19 +57,69 @@
         && !hoveredVideo.contains(e.relatedTarget)) {
       hoveredVideo = null;
     }
+    if (hoveredAnyVideo && e.target.closest?.(VIDEO_RENDERERS) === hoveredAnyVideo
+        && !hoveredAnyVideo.contains(e.relatedTarget)) {
+      hoveredAnyVideo = null;
+    }
   }, true);
 
   document.addEventListener('keydown', (e) => {
-    if (e.key.toLowerCase() !== 'r') return;
+    const key = e.key.toLowerCase();
+    if (key !== 'r' && key !== 'w') return;
     if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
     if (isTypingContext(e.target)) return;
-    if (location.pathname !== '/playlist') return;
-    if (!hoveredVideo || !hoveredVideo.isConnected || busy) return;
+    if (busy) return;
 
-    e.preventDefault();
-    e.stopPropagation();
-    removeVideo(hoveredVideo);
+    if (key === 'r') {
+      // R = odebrat: na stránce playlistu z něj, jinde z Watch Later
+      if (location.pathname === '/playlist') {
+        if (!hoveredVideo || !hoveredVideo.isConnected) return;
+        e.preventDefault();
+        e.stopPropagation();
+        removeVideo(hoveredVideo);
+      } else if (hoveredAnyVideo && hoveredAnyVideo.isConnected) {
+        e.preventDefault();
+        e.stopPropagation();
+        setWatchLater(hoveredAnyVideo, false);
+      } else if (location.pathname === '/watch') {
+        e.preventDefault();
+        e.stopPropagation();
+        setWatchLater(null, false); // právě přehrávané video
+      }
+      return;
+    }
+
+    // W = přidat do Watch Later: najetá dlaždice, jinak přehrávané video na /watch
+    if (hoveredAnyVideo && hoveredAnyVideo.isConnected) {
+      e.preventDefault();
+      e.stopPropagation();
+      addToWatchLater(hoveredAnyVideo);
+    } else if (location.pathname === '/watch') {
+      e.preventDefault();
+      e.stopPropagation();
+      setWatchLater(null, true);
+    }
   }, true);
+
+  async function addToWatchLater(renderer) {
+    busy = true;
+    const title = renderer.querySelector('#video-title, h3')?.textContent?.trim() ?? '';
+    try {
+      flash(renderer);
+      await openItemMenu(renderer);
+      const item = await waitFor(() => findMenuItem(WL_ICONS, WL_TEXT_RE), 5000);
+      if (!item) {
+        closeMenu();
+        throw new Error('V nabídce jsem nenašel položku „Uložit do Watch Later".');
+      }
+      item.click();
+      toast(`Přidáno do Watch Later${title ? `: ${title}` : ''}`);
+    } catch (err) {
+      toast(`⚠️ ${err.message}`, true);
+    } finally {
+      setTimeout(() => { busy = false; }, 300);
+    }
+  }
 
   async function removeVideo(row) {
     busy = true;
@@ -126,30 +184,113 @@
   async function openSaveDialogForCurrentVideo() {
     busy = true;
     try {
-      const actions = document.querySelector('#actions, ytd-watch-metadata');
-
-      // 1) přímé tlačítko „Uložit", pokud není schované v přetékajícím menu
-      const direct = [...(actions?.querySelectorAll('button[aria-label]') ?? [])]
-        .find((b) => SAVE_TEXT_RE.test(normalize(b.getAttribute('aria-label'))));
-      if (direct) { direct.click(); return; }
-
-      // 2) tlačítko „…" (další akce) a v něm položka Uložit
-      const more = actions?.querySelector(
-        'ytd-menu-renderer #button-shape button, ytd-menu-renderer yt-icon-button button'
-      );
-      if (!more) throw new Error('Nenašel jsem tlačítko akcí u přehrávaného videa.');
-      more.click();
-      const item = await waitFor(() => findMenuItem(SAVE_ICONS, SAVE_TEXT_RE), 5000);
-      if (!item) {
-        closeMenu();
-        throw new Error('V nabídce jsem nenašel položku „Uložit do playlistu".');
-      }
-      item.click();
+      await triggerSaveDialogForCurrentVideo();
     } catch (err) {
       toast(`⚠️ ${err.message}`, true);
     } finally {
       setTimeout(() => { busy = false; }, 300);
     }
+  }
+
+  async function triggerSaveDialogForCurrentVideo() {
+    const actions = document.querySelector('#actions, ytd-watch-metadata');
+
+    // 1) přímé tlačítko „Uložit", pokud není schované v přetékajícím menu
+    const direct = [...(actions?.querySelectorAll('button[aria-label]') ?? [])]
+      .find((b) => SAVE_TEXT_RE.test(normalize(b.getAttribute('aria-label'))));
+    if (direct) { direct.click(); return; }
+
+    // 2) tlačítko „…" (další akce) a v něm položka Uložit
+    const more = actions?.querySelector(
+      'ytd-menu-renderer #button-shape button, ytd-menu-renderer yt-icon-button button'
+    );
+    if (!more) throw new Error('Nenašel jsem tlačítko akcí u přehrávaného videa.');
+    more.click();
+    const item = await waitFor(() => findMenuItem(SAVE_ICONS, SAVE_TEXT_RE), 5000);
+    if (!item) {
+      closeMenu();
+      throw new Error('V nabídce jsem nenašel položku „Uložit do playlistu".');
+    }
+    item.click();
+  }
+
+  // ---------- Přepínání Watch Later přes dialog „Uložit do…" ----------
+
+  const WL_ROW_RE = /watch later|zhlédnout později/i;
+
+  // renderer = dlaždice videa; null = právě přehrávané video na /watch
+  async function setWatchLater(renderer, shouldBeIn) {
+    busy = true;
+    const title = renderer?.querySelector('#video-title, h3')?.textContent?.trim()
+      ?? normalize(document.querySelector('ytd-watch-metadata #title')?.textContent ?? '');
+    try {
+      if (renderer) {
+        flash(renderer);
+        await openItemMenu(renderer);
+        const item = await waitFor(() => findMenuItem(SAVE_ICONS, SAVE_TEXT_RE), 5000);
+        if (!item) {
+          closeMenu();
+          throw new Error('V nabídce jsem nenašel položku „Uložit do playlistu".');
+        }
+        item.click();
+      } else {
+        await triggerSaveDialogForCurrentVideo();
+      }
+
+      const wl = await waitFor(() => findWatchLaterToggle(), 5000);
+      if (!wl) throw new Error('V dialogu jsem nenašel řádek Watch Later.');
+
+      const isIn = wlToggleChecked(wl);
+      if (isIn === shouldBeIn) {
+        toast(shouldBeIn ? 'Video už ve Watch Later je.' : 'Video ve Watch Later není.');
+      } else {
+        wl.click();
+        toast(shouldBeIn
+          ? `Přidáno do Watch Later${title ? `: ${title}` : ''}`
+          : `Odebráno z Watch Later${title ? `: ${title}` : ''}`);
+      }
+      setTimeout(closeSaveDialog, 200);
+    } catch (err) {
+      toast(`⚠️ ${err.message}`, true);
+    } finally {
+      setTimeout(() => { busy = false; }, 500);
+    }
+  }
+
+  function findWatchLaterToggle() {
+    // nové UI: yt-sheet-view-model, řádky = <button aria-pressed aria-label="Watch later, …">
+    for (const dlg of document.querySelectorAll('yt-sheet-view-model')) {
+      if (!dlg.getBoundingClientRect().width) continue;
+      const btn = [...dlg.querySelectorAll('button[aria-pressed]')]
+        .find((b) => WL_ROW_RE.test(b.getAttribute('aria-label') ?? ''));
+      if (btn) return btn;
+    }
+    // staré UI: ytd-add-to-playlist-renderer s checkboxy
+    for (const opt of document.querySelectorAll('ytd-add-to-playlist-renderer ytd-playlist-add-to-option-renderer')) {
+      if (!opt.getBoundingClientRect().width) continue;
+      if (WL_ROW_RE.test(opt.textContent ?? '')) {
+        return opt.querySelector('tp-yt-paper-checkbox') ?? opt;
+      }
+    }
+    return null;
+  }
+
+  function wlToggleChecked(el) {
+    if (el.hasAttribute('aria-pressed')) return el.getAttribute('aria-pressed') === 'true';
+    if (el.hasAttribute('checked')) return true;
+    return el.getAttribute('aria-checked') === 'true';
+  }
+
+  function closeSaveDialog() {
+    // staré UI má zavírací ✕ v paper-dialogu
+    const oldClose = document.querySelector('ytd-add-to-playlist-renderer')
+      ?.closest('tp-yt-paper-dialog')
+      ?.querySelector('yt-icon-button#close-button button, button[aria-label*="lose" i], button[aria-label*="avřít" i]');
+    if (oldClose) { oldClose.click(); return; }
+    // nový sheet zavírá Escape
+    document.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true, cancelable: true,
+    }));
   }
 
   // ---------- Prompt po dokoukání videa z Watch Later ----------
@@ -269,7 +410,9 @@
     const panel = el('div', { id: GUIDE_ID },
       el('div', { class: 'yql-g-title' }, 'Quick Lists'),
       el('div', { class: 'yql-g-row' },
-        el('kbd', null, 'R'), el('span', null, 'odebrat z playlistu')),
+        el('kbd', null, 'W'), el('span', null, 'přidat do Watch Later')),
+      el('div', { class: 'yql-g-row' },
+        el('kbd', null, 'R'), el('span', null, 'odebrat z listu / WL')),
       el('div', { class: 'yql-g-row' },
         el('span', { class: 'yql-g-mouse' }, 'pravý klik'),
         el('span', null, 'uložit do playlistů')),
@@ -293,10 +436,15 @@
       ),
       el('div', { class: 'yql-m-body' },
         ...section(
-          [el('kbd', null, 'R'), ' — odebrat video z playlistu'],
+          [el('kbd', null, 'W'), ' — přidat do Watch Later'],
+          'Najeď myší na video (homepage, hledání, odběry, doporučená…) a zmáčkni ',
+          el('kbd', null, 'W'), '. Na stránce videa funguje i bez najetí — přidá právě přehrávané video.'),
+        ...section(
+          [el('kbd', null, 'R'), ' — odebrat video z playlistu / Watch Later'],
           'Na stránce playlistu (např. ', el('a', { href: '/playlist?list=WL' }, 'Watch Later'),
           ') najeď myší na video a zmáčkni ', el('kbd', null, 'R'),
-          '. Video se odebere a dole se ukáže potvrzení. Když píšeš do vyhledávání, zkratka se ignoruje.'),
+          ' — odebere ho z toho playlistu. Kdekoli jinde odebere najeté video z Watch Later; ',
+          'na stránce videa funguje i bez najetí. Když píšeš do vyhledávání, zkratky se ignorují.'),
         ...section(
           ['Pravý klik — uložit do playlistů'],
           'Klikni pravým tlačítkem na dlaždici videa kdekoli na YouTube (domovská stránka, hledání, ',
