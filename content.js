@@ -3,6 +3,7 @@
 // pravý klik  = otevřít dialog „Uložit video do…" se všemi playlisty (stav + přidat/odebrat)
 //               Shift + pravý klik = normální kontextové menu prohlížeče
 // dokoukání videa z Watch Later (list=WL) = nabídka na jeho odebrání z Watch Later
+// mini návod v levém panelu nad „Domů" + tlačítko s celým návodem v modalu
 
 (() => {
   'use strict';
@@ -234,6 +235,231 @@
     } finally {
       setTimeout(() => { busy = false; }, 300);
     }
+  }
+
+  // ---------- Mini návod v levém panelu + modal ----------
+
+  const GUIDE_ID = 'yql-guide';
+  const MODAL_ID = 'yql-modal';
+
+  injectGuideStyles();
+  ensureGuidePanel();
+  // YouTube panel překresluje při SPA navigaci — držíme návod na místě
+  new MutationObserver(() => ensureGuidePanel())
+    .observe(document.documentElement, { childList: true, subtree: true });
+
+  // YouTube vynucuje Trusted Types CSP — innerHTML vyhazuje výjimku,
+  // proto se veškeré UI skládá přes createElement
+  function el(tag, attrs, ...children) {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs ?? {})) {
+      if (k === 'class') node.className = v;
+      else if (k === 'onclick') node.addEventListener('click', v);
+      else node.setAttribute(k, v);
+    }
+    node.append(...children);
+    return node;
+  }
+
+  function ensureGuidePanel() {
+    if (document.getElementById(GUIDE_ID)) return;
+    const sections = document.querySelector('ytd-guide-renderer #sections');
+    if (!sections) return;
+
+    const panel = el('div', { id: GUIDE_ID },
+      el('div', { class: 'yql-g-title' }, 'Quick Lists'),
+      el('div', { class: 'yql-g-row' },
+        el('kbd', null, 'R'), el('span', null, 'odebrat z playlistu')),
+      el('div', { class: 'yql-g-row' },
+        el('span', { class: 'yql-g-mouse' }, 'pravý klik'),
+        el('span', null, 'uložit do playlistů')),
+      el('button', { type: 'button', class: 'yql-g-btn', onclick: openHelpModal }, 'Celý návod'),
+    );
+    sections.prepend(panel);
+  }
+
+  function openHelpModal() {
+    document.getElementById(MODAL_ID)?.remove();
+
+    const section = (title, ...body) => [
+      el('h3', null, ...title),
+      el('p', null, ...body),
+    ];
+
+    const card = el('div', { class: 'yql-m-card', role: 'dialog', 'aria-label': 'Návod YouTube Quick Lists' },
+      el('div', { class: 'yql-m-head' },
+        el('span', null, 'YouTube Quick Lists — návod'),
+        el('button', { type: 'button', class: 'yql-m-close', 'aria-label': 'Zavřít', onclick: closeHelpModal }, '✕'),
+      ),
+      el('div', { class: 'yql-m-body' },
+        ...section(
+          [el('kbd', null, 'R'), ' — odebrat video z playlistu'],
+          'Na stránce playlistu (např. ', el('a', { href: '/playlist?list=WL' }, 'Watch Later'),
+          ') najeď myší na video a zmáčkni ', el('kbd', null, 'R'),
+          '. Video se odebere a dole se ukáže potvrzení. Když píšeš do vyhledávání, zkratka se ignoruje.'),
+        ...section(
+          ['Pravý klik — uložit do playlistů'],
+          'Klikni pravým tlačítkem na dlaždici videa kdekoli na YouTube (domovská stránka, hledání, ',
+          'odběry, playlisty) nebo na právě přehrávané video. Otevře se dialog ',
+          el('em', null, '„Uložit video do…"'),
+          ' se všemi tvými playlisty — zaškrtnutí ukazuje, kde video už je, a kliknutím ho přidáš ',
+          'nebo odebereš i do více listů najednou.'),
+        ...section(
+          [el('kbd', null, 'Shift'), ' + pravý klik — menu prohlížeče'],
+          'Když výjimečně potřebuješ normální kontextové menu prohlížeče (uložit obrázek, ',
+          'kopírovat adresu…), podrž při pravém kliku ', el('kbd', null, 'Shift'), '.'),
+        ...section(
+          ['Dokoukání videa z Watch Later'],
+          'Když doběhne video puštěné z Watch Later, vpravo dole vyskočí nabídka ',
+          el('em', null, '„odebrat z Watch Later?"'), ' s tlačítky ',
+          el('strong', null, 'Odebrat'), ' / ', el('strong', null, 'Nechat'),
+          '. Sama zmizí po 30 sekundách.'),
+        ...section(
+          ['Když něco drhne'],
+          'Červený proužek dole znamená, že YouTube změnil strukturu stránky — opiš si text hlášky. ',
+          'Po aktualizaci rozšíření nezapomeň obnovit YouTube taby (Cmd+R).'),
+      ),
+    );
+
+    const overlay = el('div', { id: MODAL_ID }, card);
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) closeHelpModal();
+    });
+    document.addEventListener('keydown', modalEscHandler, true);
+    document.body.appendChild(overlay);
+  }
+
+  function closeHelpModal() {
+    document.getElementById(MODAL_ID)?.remove();
+    document.removeEventListener('keydown', modalEscHandler, true);
+  }
+
+  function modalEscHandler(e) {
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    e.stopPropagation();
+    closeHelpModal();
+  }
+
+  function injectGuideStyles() {
+    if (document.getElementById('yql-styles')) return;
+    const style = document.createElement('style');
+    style.id = 'yql-styles';
+    style.textContent = `
+      #${GUIDE_ID} {
+        margin: 8px 12px 4px;
+        padding: 10px 12px 12px;
+        border-radius: 10px;
+        background: rgba(128, 128, 128, .08);
+        border: 1px solid rgba(128, 128, 128, .18);
+        font-family: "Roboto", Arial, sans-serif;
+        color: var(--yt-spec-text-primary, #0f0f0f);
+        font-size: 12px;
+        line-height: 1.5;
+      }
+      #${GUIDE_ID} .yql-g-title {
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: .08em;
+        text-transform: uppercase;
+        opacity: .65;
+        margin-bottom: 7px;
+      }
+      #${GUIDE_ID} .yql-g-row {
+        display: flex;
+        align-items: baseline;
+        gap: 7px;
+        margin: 3px 0;
+      }
+      #${GUIDE_ID} kbd,
+      #${MODAL_ID} kbd {
+        font-family: ui-monospace, "SF Mono", Consolas, monospace;
+        font-size: 11px;
+        font-weight: 600;
+        padding: 0 6px 1px;
+        border-radius: 4px;
+        border: 1px solid rgba(128, 128, 128, .45);
+        border-bottom-width: 2px;
+        background: rgba(128, 128, 128, .12);
+        white-space: nowrap;
+      }
+      #${GUIDE_ID} .yql-g-mouse {
+        font-size: 11px;
+        font-weight: 600;
+        padding: 0 6px 1px;
+        border-radius: 4px;
+        border: 1px solid rgba(128, 128, 128, .45);
+        background: rgba(128, 128, 128, .12);
+        white-space: nowrap;
+      }
+      #${GUIDE_ID} .yql-g-btn {
+        margin-top: 9px;
+        width: 100%;
+        padding: 6px 0;
+        border: none;
+        border-radius: 8px;
+        background: rgba(128, 128, 128, .16);
+        color: inherit;
+        font: 500 12px "Roboto", Arial, sans-serif;
+        cursor: pointer;
+      }
+      #${GUIDE_ID} .yql-g-btn:hover { background: rgba(128, 128, 128, .26); }
+      #${MODAL_ID} {
+        position: fixed;
+        inset: 0;
+        z-index: 100000;
+        background: rgba(0, 0, 0, .55);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+      }
+      #${MODAL_ID} .yql-m-card {
+        background: var(--yt-spec-base-background, #fff);
+        color: var(--yt-spec-text-primary, #0f0f0f);
+        border-radius: 14px;
+        max-width: 560px;
+        width: 100%;
+        max-height: 85vh;
+        display: flex;
+        flex-direction: column;
+        box-shadow: 0 12px 48px rgba(0, 0, 0, .4);
+        font-family: "Roboto", Arial, sans-serif;
+      }
+      #${MODAL_ID} .yql-m-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 16px 20px;
+        border-bottom: 1px solid rgba(128, 128, 128, .25);
+        font-size: 16px;
+        font-weight: 600;
+      }
+      #${MODAL_ID} .yql-m-close {
+        border: none;
+        background: none;
+        color: inherit;
+        font-size: 16px;
+        cursor: pointer;
+        padding: 4px 8px;
+        border-radius: 6px;
+      }
+      #${MODAL_ID} .yql-m-close:hover { background: rgba(128, 128, 128, .2); }
+      #${MODAL_ID} .yql-m-body {
+        padding: 6px 20px 20px;
+        overflow-y: auto;
+        font-size: 14px;
+        line-height: 1.6;
+      }
+      #${MODAL_ID} .yql-m-body h3 {
+        font-size: 14px;
+        font-weight: 600;
+        margin: 18px 0 4px;
+      }
+      #${MODAL_ID} .yql-m-body p { margin: 0; opacity: .85; }
+      #${MODAL_ID} .yql-m-body a { color: #3ea6ff; }
+    `;
+    document.documentElement.appendChild(style);
   }
 
   // ---------- Společné pomocné funkce ----------
